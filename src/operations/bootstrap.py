@@ -7,17 +7,16 @@ from pathlib import Path
 
 from operations.foundation import ROOT, connect, setup
 
-RUNTIME = ROOT / 'artifacts/runtime'
+RUNTIME = Path(os.environ.get('HOSPITAL_RUNTIME_DIR', ROOT / 'artifacts/runtime'))
 
 
 def prepare_source():
     from data_sources.generator.historical import LOAD_ORDER
-    from data_sources.generator.phase5 import Config, write_dataset
+    from data_sources.generator.phase5 import GENERATOR_VERSION, Config, write_dataset
     from data_sources.loader import load_dataset
     from psycopg import sql
 
-    directory = RUNTIME / 'dataset'
-    manifest_path = directory / 'manifest.json'
+    directory = RUNTIME / f'dataset-v{GENERATOR_VERSION}'
     with connect('oltp', 'admin') as source:
         populated = any(source.execute(sql.SQL('SELECT EXISTS(SELECT 1 FROM public.{})').format(
             sql.Identifier(table))).fetchone()[0] for table in LOAD_ORDER)
@@ -25,21 +24,29 @@ def prepare_source():
         known = source.execute('SELECT dataset_sha256 FROM _seed.datasets').fetchall() if receipts else []
         manifest = None
         resume = False
-        if manifest_path.exists() and known:
-            saved = json.loads(manifest_path.read_text(encoding='utf-8'))
-            if any(row[0] == saved['business_sha256'] for row in known):
+        previous_directories = sorted(path for path in RUNTIME.glob('dataset-v*') if path != directory)
+        for candidate in (directory, *previous_directories, RUNTIME / 'dataset'):
+            manifest_path = candidate / 'manifest.json'
+            if manifest_path.exists() and known:
+                saved = json.loads(manifest_path.read_text(encoding='utf-8'))
+                if not any(row[0] == saved['business_sha256'] for row in known):
+                    continue
                 loaded = source.execute('SELECT coalesce(sum(row_count),0) FROM _seed.chunks WHERE dataset_sha256=%s',
                                         (saved['business_sha256'],)).fetchone()[0]
                 resume = loaded < saved['oltp_total_rows']
-                if not resume:
-                    manifest = saved
-        if not populated or resume:
+                manifest = saved
+                directory = candidate
+                break
+        if resume:
+            print('Resuming the dataset recorded by source receipts.', flush=True)
+            load_dataset(source, directory, isolated_bench=True)
+        elif not populated:
             config = Config(
                 encounters_per_day=int(os.environ.get('BOOTSTRAP_ENCOUNTERS_PER_DAY', '6000')),
                 horizon_days=int(os.environ.get('BOOTSTRAP_HORIZON_DAYS', '180')),
                 as_of=os.environ.get('SYNTHETIC_AS_OF', Config.as_of),
                 seed=int(os.environ.get('SYNTHETIC_RANDOM_SEED', str(Config.seed))))
-            print('Preparing/resuming synthetic dataset on an empty or receipt-owned source.', flush=True)
+            print('Preparing synthetic dataset on an empty source.', flush=True)
             manifest = write_dataset(directory, config)
             load_dataset(source, directory, isolated_bench=True)
         else:
@@ -82,7 +89,16 @@ def database():
 def dashboards():
     from analytics.provision import provision
     os.environ.setdefault('ANALYTICS_OUTPUT_DIR', str(RUNTIME))
-    provision(5, Path(os.environ.get('SYNTHETIC_MANIFEST', str(RUNTIME / 'manifest.json'))))
+    workload = None
+    workload_path = RUNTIME/'outpatient-workload.json'
+    if workload_path.exists():
+        saved = json.loads(workload_path.read_text(encoding='utf-8'))
+        with connect('dwh','reporter') as warehouse:
+            arrivals = warehouse.execute('''SELECT coalesce(sum(arrival_count),0) FROM mart.outpatient_arrivals_daily
+                WHERE report_date BETWEEN %s AND %s''', (saved['report_start_date'], saved['report_end_date'])).fetchone()[0]
+        if arrivals >= saved['counts']['encounters']:
+            workload = saved
+    provision(5, Path(os.environ.get('SYNTHETIC_MANIFEST', str(RUNTIME / 'manifest.json'))), workload)
     print('Metabase dashboards ready.', flush=True)
 
 

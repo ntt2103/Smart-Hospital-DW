@@ -27,6 +27,7 @@ erDiagram
     dim_doctor ||--o{ bridge_encounter_doctor : version_at_joined_at
     fact_encounter ||--o{ bridge_encounter_diagnosis : diagnosis_association
     dim_diagnosis ||--o{ bridge_encounter_diagnosis : diagnosis
+    dim_diagnosis o|--o{ fact_encounter : preliminary_diagnosis
 
     dim_date {
         int date_key PK "YYYYMMDD; 0 when not applicable or unknown"
@@ -74,6 +75,8 @@ erDiagram
         bigint appointment_id "Optional OP booking"
         bigint parent_encounter_id "Optional OP to IP parent"
         bigint doctor_id "Preserved even when doctor_sk=0"
+        bigint preliminary_diagnosis_sk FK "Optional"
+        int checked_in_date_key FK
         int consultation_date_key FK
         int admission_date_key FK
         int discharge_date_key FK

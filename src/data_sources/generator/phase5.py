@@ -16,9 +16,15 @@ import time
 import tempfile
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
+from itertools import accumulate
 from pathlib import Path
 
+from data_sources.department_catalog import SPECIALTIES
+from data_sources.generator.case_mix import DIAGNOSIS_NAMES, DiagnosisMix, LabMix, outpatient_day_weights
 from data_sources.generator.historical import CORE_TABLES, LOAD_ORDER, VN, iso, moment
+from data_sources.generator.lab_catalog import lab_test_name
+
+GENERATOR_VERSION = 9
 
 
 @dataclass(frozen=True)
@@ -35,7 +41,7 @@ class Config:
     target_bed_utilization: float = .75
     doctors: int = 600
     lab_test_types: int = 20
-    diagnoses: int = 100
+    diagnoses: int = len(DIAGNOSIS_NAMES)
 
     def counts(self):
         n = self.encounters_per_day * self.horizon_days
@@ -53,8 +59,8 @@ class Config:
             raise ValueError('as_of requires timezone')
         if not 0 < self.target_bed_utilization < 1 or self.mean_los_days <= 0:
             raise ValueError('Invalid bed capacity policy')
-        if self.doctors < 20 or self.lab_test_types < 1 or self.diagnoses < 4:
-            raise ValueError('Catalogs too small')
+        if self.doctors < 20 or self.lab_test_types < 1 or not 4 <= self.diagnoses <= len(DIAGNOSIS_NAMES):
+            raise ValueError(f'Catalogs require >=20 doctors, >=1 lab type and 4–{len(DIAGNOSIS_NAMES)} diagnoses')
         if self.counts()['appointments']*.78 > self.counts()['outpatient_encounters']:
             raise ValueError('Too many attended appointments for OP capacity')
 
@@ -80,12 +86,13 @@ class Workload:
         self.db.execute('CREATE INDEX context_start_idx ON contexts(started)')
         self.db.execute('CREATE TABLE assignments(id INTEGER PRIMARY KEY,bed INTEGER,encounter INTEGER,started TEXT,finished TEXT)')
         self.db.execute('CREATE TABLE requests(id INTEGER PRIMARY KEY,proposed TEXT,parent INTEGER,patient INTEGER,dept INTEGER)')
-        self.day_weights = []
-        acc = 0
-        for day in range(config.horizon_days):
-            dt = self.start+timedelta(days=day)
-            acc += (1.1, 1.1, 1.1, 1.1, 1.05, .8, .75)[dt.weekday()] * (1+.1*math.sin(day/13))
-            self.day_weights.append(acc)
+        self.day_weights = list(accumulate(outpatient_day_weights(self.start, config.horizon_days, config.seed)))
+        self.admission_day_weights = list(accumulate(
+            (1.1, 1.1, 1.1, 1.1, 1.05, .8, .75)[(self.start.weekday()+day) % 7] * (1+.1*math.sin(day/13))
+            for day in range(config.horizon_days)
+        ))
+        self.diagnoses = DiagnosisMix(config.diagnoses, config.seed)
+        self.lab_mix = LabMix(config.lab_test_types)
         self.doctor_depts = {i: self.department(i) for i in range(1, config.doctors+1)}
         self.dept_doctors = {d: [i for i, dept in self.doctor_depts.items() if dept == d] for d in range(1, 11)}
         self.bed_depts = {i: self.department(i) for i in range(1, self.counts['beds']+1)}
@@ -99,6 +106,9 @@ class Workload:
         x = ((x ^ (x >> 27))*0x94d049bb133111eb) & ((1 << 64)-1)
         return x ^ (x >> 31)
 
+    def roll(self, key, salt):
+        return (self.number(key, salt) >> 11) / (1 << 53)
+
     def department(self, i):
         # Cycling weighted mapping also guarantees catalog coverage of every department.
         k = (i-1) % sum(self.weights)
@@ -111,9 +121,10 @@ class Workload:
         pool = self.dept_doctors[dept]
         return pool[self.number(i, 7) % len(pool)]
 
-    def slot(self, i, total, salt=0):
+    def slot(self, i, total, salt=0, *, day_weights=None):
+        day_weights = self.day_weights if day_weights is None else day_weights
         fraction = (i-.5)/max(total, 1)
-        day = bisect.bisect_left(self.day_weights, fraction*self.day_weights[-1])
+        day = bisect.bisect_left(day_weights, fraction*day_weights[-1])
         hours = (8, 8, 8, 9, 9, 9, 10, 10, 13, 15)
         return (self.start+timedelta(days=min(day,self.config.horizon_days-1))).replace(
             hour=hours[self.number(i,salt) % len(hours)], minute=self.number(i,salt+1) % 60,
@@ -130,8 +141,8 @@ class Workload:
     def iter_table(self, table):
         c, n = self.config, self.counts
         if table == 'departments':
-            for i in range(1,11):
-                yield self.row(department_id=i,department_code=f'DEP-{i:02}',department_name=f'Synthetic Department {i:02}',is_active=True)
+            for i, name in enumerate(SPECIALTIES, 1):
+                yield self.row(department_id=i,department_code=f'DEP-{i:02}',department_name=name,is_active=True)
         elif table == 'patients':
             for i in range(1,n['patients']+1):
                 yield self.row(patient_id=i,patient_code=f'SYN-{i:08}',date_of_birth=str((self.start-timedelta(days=1+self.number(i) % (90*365))).date()),gender=('FEMALE','MALE','OTHER','UNKNOWN')[self.number(i,1)%4],is_active=True)
@@ -152,10 +163,10 @@ class Workload:
                     yield self.row(created=self.start,updated=right or left,bed_status_history_id=key,bed_id=bed,status=status,effective_from=iso(left),effective_to=iso(right) if right else None,reason='Synthetic maintenance schedule')
         elif table == 'lab_test_types':
             for i in range(1,c.lab_test_types+1):
-                yield self.row(lab_test_type_id=i,test_code=f'TEST-{i:03}',test_name=f'Synthetic Test {i:03}',default_tat_minutes=self.target(i),is_active=True)
+                yield self.row(lab_test_type_id=i,test_code=f'TEST-{i:03}',test_name=lab_test_name(i),default_tat_minutes=self.target(i),is_active=True)
         elif table == 'diagnoses':
-            for i in range(1,c.diagnoses+1):
-                yield self.row(diagnosis_id=i,diagnosis_code=f'SYN-DX-{i:03}',diagnosis_name=f'Synthetic diagnosis {i:03}',is_active=True)
+            for diagnosis in self.diagnoses.catalog():
+                yield self.row(**diagnosis)
         elif table == 'appointments':
             na = n['appointments']
             attended = sum(1 for i in range(1,na+1) if (i-1)%100<76 or (i-1)%100==94)
@@ -184,6 +195,7 @@ class Workload:
                 yield self.row(created=scheduled-timedelta(days=1),updated=changed,appointment_id=i,patient_id=patient,department_id=dept,doctor_id=doctor,scheduled_at=iso(scheduled),status=status,status_changed_at=iso(changed),rescheduled_from_appointment_id=predecessor)
             self.db.commit()
         elif table == 'encounters':
+            attended_count = self.db.execute('SELECT count(*) FROM attended').fetchone()[0]
             attended = self.db.execute('SELECT * FROM attended ORDER BY id')
             for i in range(1,n['outpatient_encounters']+1):
                 appt = next(attended,None)
@@ -195,11 +207,13 @@ class Workload:
                     patient = 1+self.number(i,2)%n['patients']
                     dept = self.department(self.number(i,3))
                     doctor = self.doctor(dept,i)
-                    checked = self.slot(i-n['appointments']*.77,n['outpatient_encounters']-n['appointments']*.77,19)
+                    checked = self.slot(i-attended_count,n['outpatient_encounters']-attended_count,19)
                 began = checked+timedelta(minutes=5+self.number(i,4)%91)
                 completed = began+timedelta(minutes=8+self.number(i,5)%23)
+                final_id = self.diagnoses.choose(self.roll(i, 41), department_id=dept)
+                preliminary_id = self.diagnoses.preliminary(final_id, self.roll(i, 42), self.roll(i, 43), department_id=dept)
                 self.db.execute('INSERT INTO contexts VALUES(?,?,?,?,?,?,?)',(i,patient,dept,doctor,iso(began),iso(completed),'OUTPATIENT'))
-                yield self.row(created=checked,updated=completed,encounter_id=i,patient_id=patient,department_id=dept,doctor_id=doctor,appointment_id=aid,parent_encounter_id=None,encounter_type='OUTPATIENT',status='COMPLETED',status_changed_at=iso(completed),checked_in_at=iso(checked),consultation_started_at=iso(began),consultation_completed_at=iso(completed),admitted_at=None,discharged_at=None)
+                yield self.row(created=checked,updated=completed,encounter_id=i,patient_id=patient,department_id=dept,doctor_id=doctor,appointment_id=aid,parent_encounter_id=None,encounter_type='OUTPATIENT',status='COMPLETED',status_changed_at=iso(completed),checked_in_at=iso(checked),consultation_started_at=iso(began),consultation_completed_at=iso(completed),admitted_at=None,discharged_at=None,preliminary_diagnosis_id=preliminary_id)
             self.db.commit()
             yield from self.inpatients()
         elif table == 'bed_assignments':
@@ -210,7 +224,7 @@ class Workload:
                 eid = 1+self.number(i,31)%n['encounters']
                 _,_,dept,_,started,_,_ = self.db.execute('SELECT * FROM contexts WHERE id=?',(eid,)).fetchone()
                 ordered = moment(started)+timedelta(minutes=2)
-                test = 1+self.number(i,32)%c.lab_test_types
+                test = self.lab_mix.choose(dept, self.roll(i,32))
                 target = self.target(test)
                 collected,processing = ordered+timedelta(minutes=3),ordered+timedelta(minutes=5)
                 result = ordered+timedelta(minutes=6+self.number(i,33)%max(1,round(target*1.4)))
@@ -225,7 +239,7 @@ class Workload:
                 yield self.row(created=ordered,updated=changed,lab_order_id=i,encounter_id=eid,department_id=dept,lab_test_type_id=test,status=state,status_changed_at=iso(changed),ordered_at=iso(ordered),collected_at=iso(collected) if collected else None,processing_started_at=iso(processing) if processing else None,result_completed_at=iso(result) if result else None,target_tat_minutes_at_order=target)
         elif table in ('encounter_doctors','encounter_diagnoses'):
             key = 0
-            for eid,_,_,doctor,started,finished,_ in self.db.execute('SELECT * FROM contexts ORDER BY id'):
+            for eid,_,dept,doctor,started,finished,kind in self.db.execute('SELECT * FROM contexts ORDER BY id'):
                 if table=='encounter_doctors':
                     count = 2 if eid%5==1 else 1
                     for j in range(count+(1 if eid%97==0 else 0)):
@@ -235,9 +249,13 @@ class Workload:
                         yield self.row(created=moment(started),updated=moment(finished or started),association_id=key,encounter_id=eid,doctor_id=doctor if j==0 else secondary,role='PRIMARY' if j==0 else 'CONSULTING',joined_at=started,left_at=finished,is_active=active)
                 else:
                     count = 3 if eid%5==1 else 1
+                    codes = []
+                    recorded = finished if kind == 'OUTPATIENT' else started
                     for j in range(count+(1 if eid%89==0 else 0)):
+                        diagnosis_id = self.diagnoses.choose(self.roll(eid, 41 if j == 0 else 50+j), codes, department_id=dept)
+                        codes.append(diagnosis_id)
                         key += 1
-                        yield self.row(created=moment(started),association_id=key,encounter_id=eid,diagnosis_id=1+(eid+j)%c.diagnoses,is_primary=j==0,recorded_at=started,is_active=j<count)
+                        yield self.row(created=moment(recorded),association_id=key,encounter_id=eid,diagnosis_id=diagnosis_id,is_primary=j==0,recorded_at=recorded,is_active=j<count)
         else:
             raise ValueError(table)
 
@@ -245,7 +263,7 @@ class Workload:
         n,c = self.counts,self.config
         parents = set()
         for i in range(1,n['inpatient_encounters']+1):
-            proposed = self.slot(i,n['inpatient_encounters'],23)
+            proposed = self.slot(i,n['inpatient_encounters'],23,day_weights=self.admission_day_weights)
             parent = None
             if i%5<3:
                 for candidate in self.db.execute("SELECT id,patient,dept FROM contexts WHERE started<? AND kind='OUTPATIENT' ORDER BY started DESC LIMIT 100",(iso(proposed-timedelta(hours=1)),)):
@@ -289,7 +307,7 @@ class Workload:
                 assignment_id+=1
                 available[selected]=(right or discharge)+timedelta(minutes=30)
                 self.db.execute('INSERT INTO assignments VALUES(?,?,?,?,?)',(assignment_id,selected,eid,iso(left),iso(right) if right else None))
-            yield self.row(created=admitted,updated=finished or admitted,encounter_id=eid,patient_id=patient,department_id=dept,doctor_id=doctor,appointment_id=None,parent_encounter_id=parent,encounter_type='INPATIENT',status='DISCHARGED' if finished else 'ADMITTED',status_changed_at=iso(finished or admitted),checked_in_at=None,consultation_started_at=None,consultation_completed_at=None,admitted_at=iso(admitted),discharged_at=iso(finished) if finished else None)
+            yield self.row(created=admitted,updated=finished or admitted,encounter_id=eid,patient_id=patient,department_id=dept,doctor_id=doctor,appointment_id=None,parent_encounter_id=parent,encounter_type='INPATIENT',status='DISCHARGED' if finished else 'ADMITTED',status_changed_at=iso(finished or admitted),checked_in_at=None,consultation_started_at=None,consultation_completed_at=None,admitted_at=iso(admitted),discharged_at=iso(finished) if finished else None,preliminary_diagnosis_id=None)
         self.db.commit()
 
 
@@ -327,6 +345,8 @@ def _write_dataset(output, config, chunk_size):
     manifest_path=output/'manifest.json'
     if manifest_path.exists():
         previous=json.loads(manifest_path.read_text(encoding='utf-8'))
+        if previous.get('generator_version') != GENERATOR_VERSION:
+            raise ValueError('Output contains an older frozen dataset; choose a new output directory')
         if previous['config_sha256']!=config_hash:
             raise ValueError('Output contains a different frozen configuration; choose a new output directory')
     begun=time.monotonic()
@@ -336,7 +356,7 @@ def _write_dataset(output, config, chunk_size):
     # Keep it disk-backed on the runtime's local temporary filesystem.
     context_directory=tempfile.TemporaryDirectory(prefix='hospital-phase5-context-')
     workload=Workload(config,Path(context_directory.name)/'contexts.sqlite3')
-    manifest={'generator_version':5,'synthetic_only':True,'config':asdict(config),'config_sha256':config_hash,
+    manifest={'generator_version':GENERATOR_VERSION,'synthetic_only':True,'config':asdict(config),'config_sha256':config_hash,
               'seed':config.seed,'as_of':iso(workload.end),'history_start':iso(workload.start),
               'horizon_days':config.horizon_days,'report_start_date':str(workload.start.date()),
               'report_end_date':str((workload.end-timedelta(microseconds=1)).date()),

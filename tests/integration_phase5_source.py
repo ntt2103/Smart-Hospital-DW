@@ -6,23 +6,24 @@ from pathlib import Path
 import psycopg
 from psycopg import sql
 
-from data_sources.generator.phase5 import Config, write_dataset
+from data_sources.generator.phase5 import GENERATOR_VERSION, Config, write_dataset
 from data_sources.loader import load_dataset
 from data_quality.source_checks import validate_database
 from operations.foundation import ROOT, connect, migration
 
 
 def run():
-    dbname='hospital_phase5_source_copy_smoke'
+    dbname=f'hospital_phase5_source_copy_smoke_v{GENERATOR_VERSION}'
     with connect('oltp','admin') as admin:
         admin.autocommit=True
         if not admin.execute('SELECT 1 FROM pg_database WHERE datname=%s',(dbname,)).fetchone():
             admin.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier(dbname)))
-    directory=ROOT/'artifacts/generated/phase5_source_copy_smoke'
+    directory=ROOT/'artifacts/generated'/dbname.removeprefix('hospital_')
     manifest=write_dataset(directory,Config(encounters_per_day=30,horizon_days=30),chunk_size=113)
     with psycopg.connect(host='postgres-oltp',dbname=dbname,user='postgres',password=os.environ['OLTP_ADMIN_PASSWORD'],options='-c timezone=UTC') as conn:
         migration(conn,'001_source',ROOT/'sql/design/source_schema_draft.sql')
         migration(conn,'005_source_relations',ROOT/'sql/migrations/005_source_relations.sql')
+        migration(conn,'015_source_preliminary_diagnosis',ROOT/'sql/migrations/015_source_preliminary_diagnosis.sql')
         first=load_dataset(conn,directory,isolated_bench=True)
         second=load_dataset(conn,directory,isolated_bench=True)
         assert second['loaded_rows']==0 and second['resumed_rows']==manifest['oltp_total_rows']

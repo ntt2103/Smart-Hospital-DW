@@ -1,11 +1,6 @@
-"""Vietnamese display names for a simulated hospital; no real doctor affiliation."""
-SPECIALTIES = ['Nội tổng quát', 'Ngoại tổng quát', 'Tim mạch', 'Nhi khoa',
-               'Sản phụ khoa', 'Tai Mũi Họng', 'Mắt', 'Da liễu',
-               'Cơ Xương Khớp', 'Tiêu hóa']
+"""Vietnamese display names for simulated doctors."""
 
-
-def specialty(identifier):
-    return SPECIALTIES[(identifier - 1) % len(SPECIALTIES)]
+from data_sources.department_catalog import SPECIALTIES, specialty
 
 
 def doctor_name(identifier):

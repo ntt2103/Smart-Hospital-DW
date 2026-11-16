@@ -29,7 +29,8 @@ def validate(snapshot):
         'appointments': [('patient_id', 'patients'), ('department_id', 'departments'), ('doctor_id', 'doctors'),
                          ('rescheduled_from_appointment_id', 'appointments')],
         'encounters': [('patient_id', 'patients'), ('department_id', 'departments'), ('doctor_id', 'doctors'),
-                       ('appointment_id', 'appointments'), ('parent_encounter_id', 'encounters')],
+                       ('appointment_id', 'appointments'), ('parent_encounter_id', 'encounters'),
+                       ('preliminary_diagnosis_id', 'diagnoses')],
         'beds': [('department_id', 'departments')], 'bed_status_history': [('bed_id', 'beds')],
         'bed_assignments': [('bed_id', 'beds'), ('encounter_id', 'encounters')],
         'lab_orders': [('encounter_id', 'encounters'), ('department_id', 'departments'), ('lab_test_type_id', 'lab_test_types')],
@@ -39,7 +40,8 @@ def validate(snapshot):
     for table, keys in refs.items():
         for row in tables[table]:
             for field, target in keys:
-                if row[field] is not None and row[field] not in index[target]:
+                value = row.get(field) if field == 'preliminary_diagnosis_id' else row[field]
+                if value is not None and value not in index[target]:
                     fail('FK', f'{table}:{row[TABLE_KEYS[table]]}:{field}')
     if errors:
         return errors  # Avoid masking broken references with a Python KeyError.
@@ -47,6 +49,9 @@ def validate(snapshot):
     parent_children = defaultdict(list)
     for e in tables['encounters']:
         key = e['encounter_id']
+        if e.get('preliminary_diagnosis_id') is not None and (
+                e['encounter_type'] != 'OUTPATIENT' or not e['consultation_started_at']):
+            fail('PRELIMINARY_DIAGNOSIS_CONTEXT', key)
         if e['appointment_id']:
             a = index['appointments'][e['appointment_id']]
             appointment_encounters[e['appointment_id']].append(e)

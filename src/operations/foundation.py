@@ -67,6 +67,7 @@ def setup():
                 migration(conn, '001_source', ROOT/'sql/design/source_schema_draft.sql')
                 migration(conn, '005_source_relations', ROOT/'sql/migrations/005_source_relations.sql')
                 migration(conn, '013_booking_reception', ROOT/'sql/migrations/013_booking_reception.sql')
+                migration(conn, '015_source_preliminary_diagnosis', ROOT/'sql/migrations/015_source_preliminary_diagnosis.sql')
                 conn.execute('GRANT USAGE ON SCHEMA public TO hospital_reader,hospital_writer')
                 conn.execute('GRANT SELECT ON ALL TABLES IN SCHEMA public TO hospital_reader')
                 conn.execute('GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA public TO hospital_writer')

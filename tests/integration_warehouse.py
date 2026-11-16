@@ -49,6 +49,10 @@ def ensure_fixture():
         definition=sql.SQL(',').join(sql.SQL('{} {}').format(sql.Identifier(c),sql.SQL(t)) for c,t in columns)
         conn.execute(sql.SQL('CREATE TABLE IF NOT EXISTS stg.{} ({})').format(sql.Identifier(name),definition))
     migration(conn,'008_phase5_staging_indexes',ROOT/'sql/migrations/008_phase5_staging_indexes.sql')
+    migration(conn,'016_clinical_analytics',ROOT/'sql/migrations/016_clinical_analytics.sql')
+    migration(conn,'017_outpatient_arrivals_hourly',ROOT/'sql/migrations/017_outpatient_arrivals_hourly.sql')
+    migration(conn,'018_diagnosis_reporting_sources',ROOT/'sql/migrations/018_diagnosis_reporting_sources.sql')
+    migration(conn,'019_outpatient_lab_analytics',ROOT/'sql/migrations/019_outpatient_lab_analytics.sql')
     return conn,definitions
 
 

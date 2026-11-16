@@ -1,5 +1,6 @@
 import json
 import re
+from datetime import date
 from analytics.metabase_api import Metabase
 from operations.foundation import ROOT,connect
 from analytics.report_dates import report_dates
@@ -13,13 +14,19 @@ def run(phase=3):
     for dashboard in report['dashboards']:
         layout=client.request('GET',f'dashboard/{dashboard["dashboard_id"]}')
         assert len(layout['dashcards'])==len(dashboard['cards'])
+        defaults = {'start': date.fromisoformat(dashboard.get('report_start_date',start)),
+                    'end': date.fromisoformat(dashboard.get('report_end_date',end)), 'snapshot': date.fromisoformat(end)}
         for card in dashboard['cards']:
             if card['display']!='scalar':continue
             query=re.sub(r'\[\[.*?\]\]','',card['query'])
-            for key,default in [('start',start),('end',end),('snapshot',end)]:
-                query=query.replace('{{'+key+'}}',f"DATE '{default}'")
-            actual=client.request('POST',f'card/{card["id"]}/query',{'parameters':[]})['data']['rows'][0][0]
-            with connect('dwh','reporter') as c: expected=c.execute(query).fetchone()[0]
+            query_defaults = {key: value for key, value in defaults.items() if '{{'+key+'}}' in query}
+            for key in query_defaults:
+                query=query.replace('{{'+key+'}}',f'%({key})s')
+            rows=client.request('POST',f'card/{card["id"]}/query',{'parameters':[]})['data']['rows']
+            actual=rows[0][0] if rows else None
+            with connect('dwh','reporter') as c:
+                row = c.execute(query, query_defaults or None).fetchone()
+                expected = row[0] if row else None
             if expected is None:assert actual is None
             else:assert abs(float(expected)-float(actual))<1e-6,(card['name'],expected,actual)
             checks.append({'card':card['name'],'expected':float(expected) if expected is not None else None,'actual':actual})

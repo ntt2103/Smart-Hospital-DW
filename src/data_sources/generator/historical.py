@@ -5,7 +5,12 @@ import hashlib
 import json
 import random
 from datetime import date, datetime, timedelta, timezone
+from itertools import accumulate
 from pathlib import Path
+
+from data_sources.department_catalog import SPECIALTIES
+from data_sources.generator.case_mix import DIAGNOSIS_NAMES, DiagnosisMix, LabMix, outpatient_day_weights
+from data_sources.generator.lab_catalog import lab_test_name
 
 TABLE_KEYS = {
     'patients': 'patient_id', 'departments': 'department_id', 'doctors': 'doctor_id',
@@ -41,6 +46,11 @@ def generate(scale='small', seed=20261022, as_of='2026-10-22T00:00:00+07:00'):
              'small': (100, 500, 500, 40, 320)}[scale]
     np, na, no, ni, nl = count
     data = {name: [] for name in TABLE_KEYS}
+    diagnosis_mix = DiagnosisMix(len(DIAGNOSIS_NAMES), seed)
+    lab_mix = LabMix(8)
+    diagnosis_rng = random.Random(seed)
+    days = range((end-start).days)
+    arrival_weights = list(accumulate(outpatient_day_weights(start, len(days), seed)))
 
     def add(table, created=None, updated=None, **row):
         created = created or start - timedelta(days=365*91)
@@ -49,9 +59,9 @@ def generate(scale='small', seed=20261022, as_of='2026-10-22T00:00:00+07:00'):
         data[table].append(row)
         return row
 
-    for dept in range(1, 11):
+    for dept, name in enumerate(SPECIALTIES, 1):
         add('departments', department_id=dept, department_code=f'DEP-{dept:02}',
-            department_name=f'Synthetic Department {dept:02}', is_active=True)
+            department_name=name, is_active=True)
     for i in range(1, np+1):
         # Every patient is born before the earliest encounter.
         dob = (start - timedelta(days=rng.randint(1, 90*365))).date()
@@ -75,14 +85,13 @@ def generate(scale='small', seed=20261022, as_of='2026-10-22T00:00:00+07:00'):
     targets = [30, 45, 60, 90, 120, 180, 240, 360]
     for i, target in enumerate(targets, 1):
         add('lab_test_types', lab_test_type_id=i, test_code=f'TEST-{i:02}',
-            test_name=f'Synthetic Test {i:02}', default_tat_minutes=target, is_active=True)
+            test_name=lab_test_name(i), default_tat_minutes=target, is_active=True)
 
-    def slot():
-        while True:
-            day = start + timedelta(days=rng.randrange((end-start).days))
-            if day.weekday() < 5 or rng.random() < .6:
-                return day.replace(hour=rng.choices([8, 9, 10, 13, 15], [3, 3, 2, 1, 1])[0],
-                                   minute=rng.randrange(60), second=0, microsecond=0)
+    def slot(*, outpatient=True):
+        offset = rng.choices(days, cum_weights=arrival_weights)[0] if outpatient else rng.choice(days)
+        day = start + timedelta(days=offset)
+        return day.replace(hour=rng.choices([8, 9, 10, 13, 15], [3, 3, 2, 1, 1])[0],
+                           minute=rng.randrange(60), second=0, microsecond=0)
 
     def department():
         return rng.choices(range(1, 11), weights=[3, 3, 2, 2, 1, 1, 1, 1, 1, 1])[0]
@@ -136,7 +145,7 @@ def generate(scale='small', seed=20261022, as_of='2026-10-22T00:00:00+07:00'):
     admissions = []
     for i in range(ni):
         parent = parents[min(len(parents)-1, i*len(parents)//ni)] if i % 5 < 3 else None
-        admitted = moment(parent['consultation_started_at'])+timedelta(hours=1) if parent else slot()
+        admitted = moment(parent['consultation_started_at'])+timedelta(hours=1) if parent else slot(outpatient=False)
         if admitted >= end:
             admitted = end-timedelta(minutes=1)
         admissions.append((admitted, i, parent))
@@ -176,7 +185,7 @@ def generate(scale='small', seed=20261022, as_of='2026-10-22T00:00:00+07:00'):
         ordered = moment(e['admitted_at'] or e['consultation_started_at'])+timedelta(minutes=2)
         if ordered >= end:
             ordered = moment(e['admitted_at'] or e['consultation_started_at'])
-        test = rng.randint(1, 8)
+        test = lab_mix.choose(e['department_id'], rng.random())
         target = targets[test-1]
         collected = ordered+timedelta(minutes=3)
         processing = collected+timedelta(minutes=2)
@@ -194,10 +203,10 @@ def generate(scale='small', seed=20261022, as_of='2026-10-22T00:00:00+07:00'):
             processing_started_at=iso(p) if p else None, result_completed_at=iso(r) if r else None,
             target_tat_minutes_at_order=target)
 
-    for i in range(1, 101):
-        add('diagnoses', diagnosis_id=i, diagnosis_code=f'SYN-DX-{i:03}',
-            diagnosis_name=f'Synthetic diagnosis {i:03}', is_active=True)
+    for diagnosis in diagnosis_mix.catalog():
+        add('diagnoses', **diagnosis)
     for e in data['encounters']:
+        e['preliminary_diagnosis_id'] = None
         began = e['consultation_started_at'] or e['admitted_at']
         if not began:
             continue
@@ -207,11 +216,22 @@ def generate(scale='small', seed=20261022, as_of='2026-10-22T00:00:00+07:00'):
                 association_id=len(data['encounter_doctors'])+1, encounter_id=e['encounter_id'],
                 doctor_id=e['doctor_id'] if j == 0 else e['doctor_id'] % 100+1,
                 role='PRIMARY' if j == 0 else 'CONSULTING', joined_at=began, left_at=left, is_active=True)
+        dept = e['department_id']
+        final_id = diagnosis_mix.choose(diagnosis_rng.random(), department_id=dept)
+        if e['encounter_type'] == 'OUTPATIENT':
+            e['preliminary_diagnosis_id'] = diagnosis_mix.preliminary(
+                final_id, diagnosis_rng.random(), diagnosis_rng.random(), department_id=dept)
+            if not left:
+                continue
+        recorded = left if e['encounter_type'] == 'OUTPATIENT' else began
+        codes = []
         for j in range(3 if e['encounter_id'] % 5 == 1 else 1):
-            add('encounter_diagnoses', created=moment(began), association_id=len(data['encounter_diagnoses'])+1,
-                encounter_id=e['encounter_id'], diagnosis_id=(e['encounter_id']+j) % 100+1,
-                is_primary=j == 0, recorded_at=began, is_active=True)
-    manifest = {'generator_version': 2, 'seed': seed, 'scale': scale,
+            diagnosis_id = final_id if j == 0 else diagnosis_mix.choose(diagnosis_rng.random(), codes, department_id=dept)
+            codes.append(diagnosis_id)
+            add('encounter_diagnoses', created=moment(recorded), association_id=len(data['encounter_diagnoses'])+1,
+                encounter_id=e['encounter_id'], diagnosis_id=diagnosis_id,
+                is_primary=j == 0, recorded_at=recorded, is_active=True)
+    manifest = {'generator_version': 6, 'seed': seed, 'scale': scale,
                 'history_start': iso(start), 'as_of': iso(end), 'history_months': 12,
                 'counts': {k: len(v) for k, v in data.items()}, 'synthetic_only': True}
     canonical = json.dumps(data, sort_keys=True, separators=(',', ':')).encode()

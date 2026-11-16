@@ -46,6 +46,10 @@ def setup():
             c.execute(sql.SQL('CREATE TABLE IF NOT EXISTS stg.{} ({},PRIMARY KEY({}))').format(sql.Identifier(name), definition, sql.Identifier(pk)))
         migration(c, '008_phase5_staging_indexes', ROOT/'sql/migrations/008_phase5_staging_indexes.sql')
         migration(c, '014_noshow_30_minutes', ROOT/'sql/migrations/014_noshow_30_minutes.sql')
+        migration(c, '016_clinical_analytics', ROOT/'sql/migrations/016_clinical_analytics.sql')
+        migration(c, '017_outpatient_arrivals_hourly', ROOT/'sql/migrations/017_outpatient_arrivals_hourly.sql')
+        migration(c, '018_diagnosis_reporting_sources', ROOT/'sql/migrations/018_diagnosis_reporting_sources.sql')
+        migration(c, '019_outpatient_lab_analytics', ROOT/'sql/migrations/019_outpatient_lab_analytics.sql')
         for schema in ['dw', 'mart', 'stg', 'ops', 'raw']:
             c.execute(sql.SQL('GRANT ALL ON ALL TABLES IN SCHEMA {} TO hospital_etl').format(sql.Identifier(schema)))
             c.execute(sql.SQL('GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA {} TO hospital_etl').format(sql.Identifier(schema)))

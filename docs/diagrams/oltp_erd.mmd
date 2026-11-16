@@ -45,6 +45,7 @@ erDiagram
         BIGINT doctor_id FK
         BIGINT appointment_id FK,UK
         BIGINT parent_encounter_id FK,UK
+        BIGINT preliminary_diagnosis_id FK "Optional outpatient diagnosis"
         VARCHAR encounter_type
         VARCHAR status
         TIMESTAMPTZ status_changed_at
@@ -158,3 +159,4 @@ erDiagram
     doctors ||--o{ encounter_doctors : same_or_other_department
     encounters ||--o{ encounter_diagnoses : recorded_diagnoses
     diagnoses ||--o{ encounter_diagnoses : classifies
+    diagnoses o|--o{ encounters : preliminary_diagnosis

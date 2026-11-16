@@ -14,12 +14,12 @@ from psycopg import sql
 from operations.foundation import ROOT, migration
 from batch_pipeline.jobs import batch, near_rt
 from data_sources.generator.historical import TABLE_KEYS
-from data_sources.generator.phase5 import Config, write_dataset
+from data_sources.generator.phase5 import GENERATOR_VERSION, Config, write_dataset
 from data_sources.loader import load_dataset
 
 
-SOURCE_DB = 'hospital_phase5_scd2_source'
-TARGET_DB = 'hospital_phase5_scd2_warehouse'
+SOURCE_DB = f'hospital_phase5_scd2_source_v{GENERATOR_VERSION}'
+TARGET_DB = f'hospital_phase5_scd2_warehouse_v{GENERATOR_VERSION}'
 
 
 def bootstrap_source():
@@ -28,12 +28,13 @@ def bootstrap_source():
                          password=os.environ['OLTP_ADMIN_PASSWORD'], autocommit=True) as admin:
         if not admin.execute('SELECT 1 FROM pg_database WHERE datname=%s', (SOURCE_DB,)).fetchone():
             admin.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier(SOURCE_DB)))
-    directory = ROOT/'artifacts/generated/phase5_scd2_source'
+    directory = ROOT/'artifacts/generated'/SOURCE_DB.removeprefix('hospital_')
     with contextlib.redirect_stdout(io.StringIO()):
         manifest = write_dataset(directory, Config(encounters_per_day=30, horizon_days=30), chunk_size=113)
     with connect_fixture('oltp', 'admin') as source:
         migration(source, '001_source', ROOT/'sql/design/source_schema_draft.sql')
         migration(source, '005_source_relations', ROOT/'sql/migrations/005_source_relations.sql')
+        migration(source, '015_source_preliminary_diagnosis', ROOT/'sql/migrations/015_source_preliminary_diagnosis.sql')
         seeded = source.execute("SELECT to_regclass('_seed.datasets')").fetchone()[0]
         source.commit()
         if seeded is None:

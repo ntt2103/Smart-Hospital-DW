@@ -144,7 +144,11 @@ def catalogs():
     from booking.directory import specialty, doctor_name
     from booking.reception import PURPOSES
     with connect('oltp', 'reader') as c:
-        departments = [{'id': r[0], 'name': specialty(r[0])} for r in c.execute('SELECT department_id,department_name FROM departments WHERE is_active ORDER BY department_id')]
+        catalog = c.execute('SELECT department_id,department_name FROM departments WHERE is_active ORDER BY department_id')
+        departments = [
+            {'id': identifier, 'name': specialty(identifier) if name == f'Synthetic Department {identifier:02}' else name}
+            for identifier, name in catalog
+        ]
         doctors = [{'id': r[0], 'code': r[1], 'department_id': r[2], 'name': doctor_name(r[0])} for r in c.execute('SELECT doctor_id,doctor_code,department_id FROM doctors WHERE is_active ORDER BY doctor_id')]
         example = c.execute('SELECT patient_code FROM patients WHERE is_active ORDER BY patient_id LIMIT 1').fetchone()[0]
         now = c.execute('SELECT clock_timestamp()').fetchone()[0]

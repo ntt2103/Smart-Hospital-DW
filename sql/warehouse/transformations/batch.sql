@@ -31,9 +31,13 @@ FROM stg.appointments a JOIN dw.dim_patient p USING(patient_id) JOIN dw.dim_depa
 LEFT JOIN dw.dim_doctor d ON d.doctor_id=a.doctor_id AND a.scheduled_at>=d.effective_from AND (d.effective_to IS NULL OR a.scheduled_at<d.effective_to);
 SELECT dw.merge_current('dw.fact_appointment','next_appointment',ARRAY['appointment_id']);
 
+CREATE TEMP TABLE next_diagnosis ON COMMIT DROP AS
+SELECT diagnosis_id,diagnosis_code,diagnosis_name,is_active,updated_at source_updated_at FROM stg.diagnoses;
+SELECT dw.merge_current('dw.dim_diagnosis','next_diagnosis',ARRAY['diagnosis_id']);
+
 CREATE TEMP TABLE next_encounter ON COMMIT DROP AS
 SELECT e.encounter_id,e.encounter_type,e.appointment_id,e.parent_encounter_id,p.patient_sk,dp.department_sk,
-coalesce(d.doctor_sk,0) doctor_sk,e.doctor_id,
+coalesce(d.doctor_sk,0) doctor_sk,e.doctor_id,dx.diagnosis_sk preliminary_diagnosis_sk,
 dw.local_date_key(e.checked_in_at) checked_in_date_key,dw.local_date_key(e.consultation_started_at) consultation_date_key,
 dw.local_date_key(e.admitted_at) admission_date_key,dw.local_date_key(e.discharged_at) discharge_date_key,
 e.checked_in_at,e.consultation_started_at,e.consultation_completed_at,e.admitted_at,e.discharged_at,e.status,
@@ -43,14 +47,12 @@ coalesce(e.encounter_type='INPATIENT' AND e.admitted_at<=r.as_of,false) is_admis
 coalesce(e.encounter_type='INPATIENT' AND e.admitted_at<=r.as_of AND e.status='DISCHARGED' AND e.discharged_at>e.admitted_at AND e.discharged_at<=r.as_of,false) is_los_eligible,
 e.updated_at source_updated_at,r.run_id batch_id
 FROM stg.encounters e JOIN dw.dim_patient p USING(patient_id) JOIN dw.dim_department dp USING(department_id) CROSS JOIN run_context r
+LEFT JOIN dw.dim_diagnosis dx ON dx.diagnosis_id=e.preliminary_diagnosis_id
 LEFT JOIN dw.dim_doctor d ON d.doctor_id=e.doctor_id
 AND coalesce(e.consultation_started_at,e.checked_in_at,e.admitted_at)>=d.effective_from
 AND (d.effective_to IS NULL OR coalesce(e.consultation_started_at,e.checked_in_at,e.admitted_at)<d.effective_to);
 SELECT dw.merge_current('dw.fact_encounter','next_encounter',ARRAY['encounter_id']);
 
-CREATE TEMP TABLE next_diagnosis ON COMMIT DROP AS
-SELECT diagnosis_id,diagnosis_code,diagnosis_name,is_active,updated_at source_updated_at FROM stg.diagnoses;
-SELECT dw.merge_current('dw.dim_diagnosis','next_diagnosis',ARRAY['diagnosis_id']);
 CREATE TEMP TABLE next_doctor_bridge ON COMMIT DROP AS
 SELECT b.association_id,b.encounter_id,b.doctor_id,coalesce(d.doctor_sk,0) doctor_sk,b.role,
 b.joined_at,b.left_at,b.is_active,b.updated_at source_updated_at,r.run_id batch_id
