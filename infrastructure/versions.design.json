@@ -56,7 +56,7 @@
     "phase3": "artifacts/phase3/execution_status.json",
     "phase4": "artifacts/phase4/execution_status.json",
     "images": "infrastructure/images.lock.json",
-    "dependencies": "requirements.lock.txt",
+    "dependencies": "infrastructure/python/requirements.lock.txt",
     "browser_render_verified": false,
     "windows_wsl_clock_skew_seconds": 90,
     "repository_restructure": "artifacts/maintenance/restructure_validation.json"

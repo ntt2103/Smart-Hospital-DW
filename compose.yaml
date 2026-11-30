@@ -2,7 +2,7 @@ name: smart_hospital_dw_phase5
 x-app: &app
   build:
     context: .
-    dockerfile: Dockerfile
+    dockerfile: infrastructure/docker/app.Dockerfile
     args:
       PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.12.15-slim-bookworm}
 x-db: &db
@@ -18,7 +18,7 @@ x-airflow: &airflow
 
   build:
     context: .
-    dockerfile: airflow.Dockerfile
+    dockerfile: infrastructure/docker/airflow.Dockerfile
     args:
       AIRFLOW_IMAGE: ${AIRFLOW_IMAGE:-apache/airflow:3.1.8-python3.12}
   env_file: .env
@@ -78,15 +78,10 @@ services:
       METABASE_META_PASSWORD: ${METABASE_META_PASSWORD:?Create .env from .env.example}
     volumes:
       - meta-data:/var/lib/postgresql/data
-      - ./infrastructure/init-meta.sh:/docker-entrypoint-initdb.d/10-meta.sh:ro
+      - ./infrastructure/postgres/init-meta.sh:/docker-entrypoint-initdb.d/10-meta.sh:ro
   app-init:
 
     <<: *app
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.12.15-slim-bookworm}
     env_file: .env
     volumes:
       - .:/app:ro
