@@ -211,9 +211,9 @@ Luồng sự kiện đi từ **outbox hoặc producer mô phỏng → Kafka → 
 
 ## 4. Thành viên và phân công công việc
 
-| Họ và tên | Mã sinh viên | Phần việc |
-| --- | --- | --- |
-| Nguyễn Văn Tiến | B23DCKD068 | Phân tích nghiệp vụ bệnh viện, mô hình dữ liệu nguồn và ERD. |
-| Nguyễn Quang Minh | B23DCKD044 | Thiết kế kho đa chiều, xây dựng luồng xử lý batch và chất lượng dữ liệu. |
-| Lê Phi Trường | B23DCKD074 | Phát triển đăng ký/tiếp nhận, luồng sự kiện và phân tích gần thời gian thực. |
-| Nguyễn Thành Trung | B23DCKD072 | Tổ chức báo cáo nghiệp vụ, KPI, dashboard, kiểm chứng và đánh giá. |
+| STT | Họ và tên | MSSV | Vai trò chính | Công việc được giao |
+| --- | --- | --- | --- | --- |
+| 1 | Nguyễn Văn Tiến | B23DCKD068 | Nghiệp vụ và dữ liệu nguồn | Phân tích nghiệp vụ bệnh viện, mô hình dữ liệu nguồn và ERD. |
+| 2 | Nguyễn Quang Minh | B23DCKD044 | Kho dữ liệu và ETL | Thiết kế kho đa chiều, xây dựng luồng xử lý batch và kiểm soát chất lượng dữ liệu. |
+| 3 | Lê Phi Trường | B23DCKD074 | Báo cáo và kiểm chứng | Tổ chức báo cáo nghiệp vụ, KPI, dashboard, kiểm chứng và đánh giá. |
+| 4 | Nguyễn Thành Trung | B23DCKD072 | Ứng dụng và luồng sự kiện | Phát triển đăng ký, tiếp nhận, luồng sự kiện và phân tích gần thời gian thực. |
