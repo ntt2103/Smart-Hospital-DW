@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Cổng nhân viên · Hospital</title>
+  <style>
+    :root {
+      --ink: #123039; --muted: #526b70; --teal: #087e78; --teal-dark: #05625e;
+      --mint: #e6f4f0; --line: #d4e2e0; --paper: #fff; --bg: #f4f8f7; --error: #922d2d;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; color: var(--ink); background: var(--bg); font: 15px/1.55 Inter, "Segoe UI", Arial, sans-serif; }
+    button, input, select { font: inherit; }
+    a { color: var(--teal-dark); text-underline-offset: 4px; }
+    :focus-visible { outline: 3px solid #60b3aa; outline-offset: 3px; }
+    .shell { width: min(1120px, calc(100% - 48px)); margin-inline: auto; }
+    .masthead { background: var(--paper); border-bottom: 1px solid var(--line); }
+    .masthead .shell { min-height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .brand, .navigation, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+    .brand { font-weight: 700; letter-spacing: .02em; }
+    .brand-mark { display: grid; place-items: center; width: 34px; height: 34px; color: white; background: var(--teal); border-radius: 10px; }
+    .navigation { gap: 16px; font-size: 13px; }
+    main { padding-block: 40px 54px; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(26px, 4vw, 36px); line-height: 1.2; letter-spacing: -.035em; }
+    h2 { font-size: 19px; line-height: 1.35; letter-spacing: -.02em; }
+    h3 { font-size: 16px; line-height: 1.4; overflow-wrap: anywhere; }
+    .subtitle, .empty { color: var(--muted); }
+    .subtitle { margin-top: 6px; overflow-wrap: anywhere; }
+    .card { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 8px 26px #153f340a; }
+    .login { max-width: 440px; margin: clamp(12px, 6vw, 68px) auto 0; padding: 28px; }
+    .login form { margin-top: 24px; }
+    .stack { display: grid; gap: 15px; }
+    .topline { display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; gap: 14px; margin-bottom: 24px; }
+    .panels { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); align-items: start; gap: 18px; }
+    .panel { padding: 22px; min-width: 0; }
+    .panel > h2 { margin-bottom: 15px; }
+    .queue { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+    .queue-item { min-width: 0; border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+    .item-heading { display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+    .state { border-radius: 20px; padding: 3px 9px; color: var(--teal-dark); background: var(--mint); font-size: 12px; font-weight: 650; }
+    .meta { display: flex; flex-wrap: wrap; gap: 10px 21px; margin: 12px 0 0; }
+    .meta dt { color: var(--muted); font-size: 12px; }
+    .meta dd { margin: 2px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+    .queue-item .actions, .order-form { margin-top: 14px; }
+    form.actions, .order-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+    .field { display: grid; gap: 5px; }
+    .filter { margin-bottom: 16px; }
+    .filter .field, .order-form .field { flex: 1 0 min(220px, 100%); }
+    label { font-size: 13px; font-weight: 650; }
+    input, select {
+      width: 100%; min-width: 0; padding: 8px 10px; min-height: 42px; background: var(--paper);
+      color: var(--ink); border: 1px solid #bdd0ce; border-radius: 8px;
+    }
+    button {
+      min-height: 42px; padding: 8px 12px; border: 1px solid #bcd3d0; border-radius: 8px;
+      background: var(--paper); color: var(--teal-dark); font-weight: 650; cursor: pointer;
+    }
+    button:hover:enabled { background: var(--mint); }
+    button.primary { color: white; border-color: var(--teal-dark); background: var(--teal-dark); }
+    button.primary:hover:enabled { background: #034d49; }
+    button.danger { color: var(--error); border-color: #dfb9b9; }
+    button.danger:hover:enabled { background: #fff1ef; }
+    button:disabled { cursor: default; opacity: .55; }
+    .message { padding: 10px 12px; margin-bottom: 14px; background: var(--mint); color: var(--teal-dark); border-radius: 8px; }
+    .message.error { background: #fff1ef; color: var(--error); }
+    .login .message { margin: 15px 0 0; }
+    @media (max-width: 700px) {
+      .shell { width: min(100% - 28px, 1120px); }
+      main { padding-block: 28px 40px; }
+      .panels { grid-template-columns: minmax(0, 1fr); }
+      .panel, .login { padding: 18px; }
+      .navigation { gap: 8px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">✚</span> Hospital</div>
+      <nav class="navigation" aria-label="Điều hướng chính">
+        <a href="/">Trang người bệnh</a>
+        <button id="sign-out" type="button" hidden>Đăng xuất</button>
+      </nav>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="card login" id="login" aria-labelledby="login-title">
+      <h1 id="login-title">Cổng nhân viên</h1>
+      <p class="subtitle">Đăng nhập để xử lý lượt khám và xét nghiệm.</p>
+      <p id="login-error" class="message error" role="alert" hidden></p>
+      <form id="login-form" class="stack">
+        <div class="field">
+          <label for="username">Tên đăng nhập</label>
+          <input id="username" autocomplete="username" required maxlength="64" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="password">Mật khẩu</label>
+          <input id="password" type="password" autocomplete="current-password" required>
+        </div>
+        <button id="login-button" class="primary" type="submit">Đăng nhập</button>
+      </form>
+    </section>
+    <section id="workspace" aria-labelledby="workspace-title" hidden>
+      <div class="topline">
+        <div><h1 id="workspace-title">Cổng nhân viên</h1><p id="account-label" class="subtitle"></p></div>
+        <button id="refresh-queue" type="button">Làm mới danh sách</button>
+      </div>
+      <p id="workspace-error" class="message error" role="alert" hidden></p>
+      <p id="workspace-notice" class="message" role="status" hidden></p>
+      <div class="panels" id="reception" hidden>
+        <section class="panel card" aria-labelledby="reception-title">
+          <h2 id="reception-title">Lịch hẹn tại quầy</h2>
+          <form id="filter-form" class="actions filter">
+            <div class="field">
+              <label for="registration-filter">Tìm theo mã đăng ký</label>
+              <input id="registration-filter" placeholder="Mã trên phiếu đăng ký" maxlength="36" spellcheck="false">
+            </div>
+            <button type="submit" data-queue-control>Tìm</button>
+            <button id="clear-filter" type="button" data-queue-control>Xóa lọc</button>
+          </form>
+          <p class="empty" id="reception-empty" hidden>Không có lịch hẹn trong danh sách này.</p>
+          <ul class="queue" id="reception-list"></ul>
+        </section>
+        <section id="link-panel" class="panel card" aria-labelledby="link-title">
+          <h2 id="link-title">Liên kết tài khoản người bệnh</h2>
+          <p class="subtitle">Đối chiếu danh tính tại quầy trước khi liên kết.</p>
+          <form id="link-form" class="stack" style="margin-top: 15px">
+            <div class="field">
+              <label for="patient-username">Tên đăng nhập của người bệnh</label>
+              <input id="patient-username" required maxlength="64" spellcheck="false">
+            </div>
+            <div class="field">
+              <label for="patient-code">Mã bệnh nhân</label>
+              <input id="patient-code" required maxlength="32" spellcheck="false">
+            </div>
+            <button class="primary" type="submit" data-queue-control>Liên kết tài khoản</button>
+          </form>
+        </section>
+      </div>
+      <section class="panel card" id="clinical" aria-labelledby="clinical-title" hidden>
+        <h2 id="clinical-title"></h2>
+        <p class="empty" id="clinical-empty" hidden></p>
+        <ul class="queue" id="clinical-list"></ul>
+      </section>
+    </section>
+  </main>
+  <script>
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const roleLabels = {RECEPTION: 'Quầy tiếp nhận', DOCTOR: 'Bác sĩ', LAB: 'Phòng xét nghiệm'};
+  const statusLabels = {
+    REGISTERED: 'Đã đăng ký', SCHEDULED: 'Đã đặt lịch', ATTENDED: 'Đã đến', CHECKED_IN: 'Đã tiếp nhận',
+    IN_CONSULTATION: 'Đang khám', COMPLETED: 'Hoàn tất', CANCELLED: 'Đã hủy',
+    NO_SHOW: 'Vắng hẹn', RESCHEDULED: 'Đã đổi lịch', ORDERED: 'Chờ lấy mẫu',
+    COLLECTED: 'Đã lấy mẫu', PROCESSING: 'Đang xử lý',
+  };
+  const labNext = {
+    ORDERED: ['collect', 'Xác nhận lấy mẫu'],
+    COLLECTED: ['process', 'Bắt đầu xử lý'],
+    PROCESSING: ['complete', 'Xác nhận có kết quả'],
+  };
+  const formatTime = new Intl.DateTimeFormat('vi-VN', {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh',
+  });
+  const pendingOrders = new Map();
+  let actor = null;
+  let filter = '';
+  let loading = false;
+  let working = false;
+
+  function element(tag, text = '', className = '') {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+
+  function message(id, text = '') {
+    $(id).textContent = text;
+    $(id).hidden = !text;
+  }
+
+  function dateLabel(value) {
+    if (!value) return '';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? '' : formatTime.format(date);
+  }
+
+  async function api(path, payload) {
+    const response = await fetch(path, {
+      method: payload === undefined ? 'GET' : 'POST',
+      credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(20000),
+      headers: payload === undefined ? {} : {'Content-Type': 'application/json'},
+      body: payload === undefined ? undefined : JSON.stringify(payload),
+    });
+    let result;
+    try { result = await response.json(); } catch { result = null; }
+    if (!response.ok || !result) {
+      const error = new Error(result?.error || 'Không nhận được phản hồi hợp lệ từ máy chủ.');
+      error.status = result ? response.status : null;
+      throw error;
+    }
+    return result;
+  }
+
+  function setControls() {
+    const disabled = loading || working;
+    $('sign-out').disabled = disabled;
+    $('login-button').disabled = disabled;
+    $('refresh-queue').disabled = disabled;
+    document.querySelectorAll('[data-queue-control]').forEach(control => { control.disabled = disabled; });
+    $('workspace').setAttribute('aria-busy', String(disabled));
+  }
+
+  function setActor(user) {
+    actor = user;
+    filter = '';
+    $('registration-filter').value = '';
+    $('link-form').reset();
+    $('reception-list').replaceChildren();
+    $('clinical-list').replaceChildren();
+    $('reception-empty').hidden = true;
+    $('clinical-empty').hidden = true;
+    message('workspace-error');
+    message('workspace-notice');
+    message('login-error');
+    const role = user?.role;
+    const staff = Boolean(roleLabels[role]);
+    $('login').hidden = staff;
+    $('sign-out').hidden = !user;
+    $('workspace').hidden = !staff;
+    $('reception').hidden = role !== 'RECEPTION';
+    $('link-panel').hidden = role !== 'RECEPTION' || user.department_id != null;
+    $('clinical').hidden = !staff || role === 'RECEPTION';
+    $('account-label').textContent = staff ? user.username : '';
+    $('workspace-title').textContent = staff ? roleLabels[role] : 'Cổng nhân viên';
+    $('clinical-title').textContent = role === 'DOCTOR' ? 'Lượt khám được phân công' : 'Chỉ định đang xử lý';
+    $('clinical-empty').textContent = role === 'DOCTOR' ? 'Không có lượt khám đang chờ.' : 'Không có chỉ định đang chờ.';
+    if (user && !staff) message('login-error', 'Hãy dùng tài khoản nhân viên để mở khu vực này.');
+  }
+
+  function showError(error, fallback) {
+    if (error.status === 401 && actor) {
+      setActor(null);
+      message('login-error', 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+      $('username').focus();
+      return;
+    }
+    message($('workspace').hidden ? 'login-error' : 'workspace-error', error.status ? error.message : fallback);
+  }
+
+  function queueItem(title, status, fields) {
+    const row = element('li', '', 'queue-item');
+    const heading = element('div', '', 'item-heading');
+    heading.append(element('h3', title), element('span', statusLabels[status] || 'Chưa xác định', 'state'));
+    const meta = element('dl', '', 'meta');
+    for (const [label, value] of fields) {
+      if (value === null || value === undefined || value === '') continue;
+      const entry = element('div');
+      entry.append(element('dt', label), element('dd', String(value)));
+      meta.append(entry);
+    }
+    row.append(heading, meta);
+    return row;
+  }
+
+  function actionButton(label, handler, appearance = 'primary') {
+    const button = element('button', label, appearance);
+    button.type = 'button';
+    button.dataset.queueControl = '';
+    button.addEventListener('click', handler);
+    return button;
+  }
+
+  function registrationRow(registration) {
+    const row = queueItem(registration.patient_name || 'Người bệnh', registration.status, [
+      ['Giờ hẹn', dateLabel(registration.scheduled_at)], ['Mã bệnh nhân', registration.patient_code],
+      ['Khoa', registration.department_name || registration.department_id],
+      ['Mã đăng ký', registration.request_id], ['Mã lượt khám', registration.encounter_id],
+    ]);
+    if (registration.can_check_in) {
+      const actions = element('div', '', 'actions');
+      actions.append(actionButton('Xác nhận đã đến', () => perform(
+        () => api(`/api/registrations/${encodeURIComponent(registration.request_id)}/check-in`, {}),
+        'Đã tiếp nhận lượt khám.',
+      )));
+      row.append(actions);
+    }
+    return row;
+  }
+
+  function orderRequest(encounterId, testId) {
+    const key = `hospital-staff-order:${actor.user_id}:${encounterId}:${testId}`;
+    let request = pendingOrders.get(key);
+    if (!request) {
+      try { request = sessionStorage.getItem(key); } catch { /* Keep the in-memory fallback. */ }
+    }
+    request ||= crypto.randomUUID();
+    pendingOrders.set(key, request);
+    try { sessionStorage.setItem(key, request); } catch { /* Keep the in-memory fallback. */ }
+    return {key, request};
+  }
+
+  function forgetOrder(key) {
+    pendingOrders.delete(key);
+    try { sessionStorage.removeItem(key); } catch { /* Storage may be unavailable. */ }
+  }
+
+  function orderForm(visit, testTypes) {
+    const form = element('form', '', 'order-form');
+    const field = element('div', '', 'field');
+    const label = element('label', 'Loại xét nghiệm');
+    const select = element('select');
+    label.htmlFor = select.id = `test-type-${visit.encounter_id}`;
+    select.required = true;
+    select.dataset.queueControl = '';
+    select.add(new Option('Chọn xét nghiệm', ''));
+    for (const test of testTypes) select.add(new Option(test.test_name, test.lab_test_type_id));
+    const submit = element('button', 'Tạo chỉ định');
+    submit.type = 'submit';
+    submit.dataset.queueControl = '';
+    field.append(label, select);
+    form.append(field, submit);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const testId = Number(select.value);
+      if (!Number.isSafeInteger(testId) || testId <= 0) return;
+      perform(async () => {
+        const {key, request} = orderRequest(visit.encounter_id, testId);
+        try {
+          await api(`/api/staff/visits/${visit.encounter_id}/orders`, {request_id: request, lab_test_type_id: testId});
+          forgetOrder(key);
+        } catch (error) {
+          if (error.status >= 400 && error.status < 500) forgetOrder(key);
+          throw error;
+        }
+      }, 'Đã lưu chỉ định xét nghiệm.', 'Chưa xác nhận được chỉ định. Hãy thử lại với cùng loại xét nghiệm.');
+    });
+    return form;
+  }
+
+  function visitRow(visit, testTypes) {
+    const row = queueItem(visit.patient_name || 'Người bệnh', visit.status, [
+      ['Mã bệnh nhân', visit.patient_code], ['Khoa', visit.department_name], ['Mã lượt khám', visit.encounter_id],
+      ['Tiếp nhận', dateLabel(visit.checked_in_at)], ['Bắt đầu khám', dateLabel(visit.consultation_started_at)],
+    ]);
+    const start = visit.status === 'CHECKED_IN';
+    const inConsultation = visit.status === 'IN_CONSULTATION';
+    if (start || inConsultation) {
+      if (inConsultation && testTypes.length) row.append(orderForm(visit, testTypes));
+      const actions = element('div', '', 'actions');
+      actions.append(actionButton(start ? 'Bắt đầu khám' : 'Hoàn tất khám', () => perform(
+        () => api(`/api/staff/visits/${visit.encounter_id}/${start ? 'start' : 'complete'}`, {}),
+        start ? 'Đã ghi nhận bắt đầu khám.' : 'Đã ghi nhận hoàn tất khám.',
+      )));
+      row.append(actions);
+    }
+    return row;
+  }
+
+  function labRow(order) {
+    const row = queueItem(order.test_name, order.status, [
+      ['Người bệnh', order.patient_name], ['Mã bệnh nhân', order.patient_code], ['Khoa', order.department_name],
+      ['Mã lượt khám', order.encounter_id], ['Mã chỉ định', order.lab_order_id], ['Chỉ định', dateLabel(order.ordered_at)],
+      ['Lấy mẫu', dateLabel(order.collected_at)], ['Xử lý', dateLabel(order.processing_started_at)],
+    ]);
+    const next = labNext[order.status];
+    if (next) {
+      const [action, label] = next;
+      const actions = element('div', '', 'actions');
+      const update = kind => perform(
+        () => api(`/api/staff/orders/${order.lab_order_id}/${kind}`, {}),
+        kind === 'cancel' ? 'Đã hủy chỉ định.' : 'Đã cập nhật trạng thái xét nghiệm.',
+      );
+      actions.append(actionButton(label, () => update(action)), actionButton('Hủy chỉ định', () => {
+        if (confirm('Hủy chỉ định xét nghiệm này?')) update('cancel');
+      }, 'danger'));
+      row.append(actions);
+    }
+    return row;
+  }
+
+  function showQueue(prefix, rows) {
+    $(prefix + '-list').replaceChildren(...rows);
+    $(prefix + '-empty').hidden = rows.length > 0;
+    setControls();
+  }
+
+  async function loadQueue() {
+    if (!actor || !roleLabels[actor.role] || loading) return;
+    loading = true;
+    setControls();
+    try {
+      if (actor.role === 'RECEPTION') {
+        const suffix = filter ? `?${new URLSearchParams({request_id: filter})}` : '';
+        const result = await api('/api/staff/reception' + suffix);
+        showQueue('reception', result.registrations.map(registrationRow));
+      } else {
+        const result = await api('/api/staff/queue');
+        const rows = actor.role === 'DOCTOR'
+          ? result.visits.map(visit => visitRow(visit, result.test_types)) : result.orders.map(labRow);
+        showQueue('clinical', rows);
+      }
+    } catch (error) {
+      showError(error, 'Chưa tải được danh sách. Vui lòng làm mới để thử lại.');
+    } finally {
+      loading = false;
+      setControls();
+    }
+  }
+
+  async function perform(change, success, fallback = 'Chưa xác nhận được thao tác. Vui lòng thử lại.') {
+    if (working || loading) return;
+    working = true;
+    setControls();
+    message('workspace-error');
+    message('workspace-notice');
+    try {
+      await change();
+      message('workspace-notice', success);
+      await loadQueue();
+    } catch (error) {
+      showError(error, fallback);
+      if (error.status === 409) await loadQueue();
+    } finally {
+      working = false;
+      setControls();
+    }
+  }
+
+  $('login-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (working || loading) return;
+    working = true;
+    setControls();
+    message('login-error');
+    try {
+      const result = await api('/api/auth/login', {username: $('username').value.trim(), password: $('password').value});
+      setActor(result.user);
+      await loadQueue();
+    } catch (error) {
+      showError(error, 'Không kết nối được. Vui lòng thử lại.');
+    } finally {
+      $('password').value = '';
+      working = false;
+      setControls();
+    }
+  });
+
+  $('sign-out').addEventListener('click', async () => {
+    if (working || loading) return;
+    working = true;
+    setControls();
+    try {
+      await api('/api/auth/logout', {});
+      setActor(null);
+      $('login-form').reset();
+      $('username').focus();
+    } catch (error) {
+      showError(error, 'Chưa xác nhận được đăng xuất. Vui lòng thử lại.');
+    } finally {
+      working = false;
+      setControls();
+    }
+  });
+
+  $('filter-form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (working || loading) return;
+    filter = $('registration-filter').value.trim();
+    message('workspace-error');
+    loadQueue();
+  });
+  $('clear-filter').addEventListener('click', () => {
+    if (working || loading) return;
+    filter = $('registration-filter').value = '';
+    message('workspace-error');
+    loadQueue();
+  });
+  $('refresh-queue').addEventListener('click', () => {
+    message('workspace-error');
+    loadQueue();
+  });
+  $('link-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const username = $('patient-username').value.trim();
+    const patientCode = $('patient-code').value.trim();
+    if (!username || !patientCode) {
+      message('workspace-error', 'Hãy nhập tên đăng nhập và mã bệnh nhân.');
+      return;
+    }
+    perform(async () => {
+      await api('/api/staff/patients/link', {username, patient_code: patientCode});
+      $('link-form').reset();
+    }, 'Đã liên kết tài khoản người bệnh.');
+  });
+
+  (async () => {
+    working = true;
+    setControls();
+    try {
+      const result = await api('/api/auth/session');
+      setActor(result.user);
+      await loadQueue();
+    } catch (error) {
+      showError(error, 'Chưa kiểm tra được phiên đăng nhập. Vui lòng tải lại trang.');
+    } finally {
+      working = false;
+      setControls();
+    }
+  })();
+  </script>
+</body>
+</html>

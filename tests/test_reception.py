@@ -24,6 +24,7 @@ class ReceptionTests(unittest.TestCase):
         with cls.connection() as c:
             c.execute((ROOT/'sql/design/source_schema_draft.sql').read_text(encoding='utf-8'))
             c.execute((ROOT/'sql/migrations/013_booking_reception.sql').read_text(encoding='utf-8'))
+            c.execute((ROOT/'sql/migrations/020_care_workflow.sql').read_text(encoding='utf-8'))
             c.execute("INSERT INTO departments(department_code,department_name) VALUES ('TEST','Test')")
             c.execute("INSERT INTO doctors(doctor_code,department_id) VALUES ('TEST',1)")
             c.execute("INSERT INTO patients(patient_code,date_of_birth,gender) VALUES ('EXISTING','1990-01-01','UNKNOWN')")

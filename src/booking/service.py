@@ -1,26 +1,26 @@
-"""Loopback demo: durable request -> OLTP appointment -> existing Kafka consumer.
-
-The booking journal has its own volume; source IDs still come from PostgreSQL.
-No new business tables or visit/lab events are created by a booking.
-"""
+"""Local HTTP service for appointments, reception and outpatient progress."""
 import json
 import os
 import threading
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 from operations.foundation import connect
 from streaming.common import VALIDATOR, stamp
 from streaming.producer import Journal
 from booking.errors import BookingError
+from booking import auth, reception
 
 LOCK = threading.Lock()
 PAGE = Path(__file__).with_name('index.html')
+STAFF_PAGE = Path(__file__).with_name('staff.html')
+SESSION_COOKIE = 'hospital_session'
 ZONE = ZoneInfo('Asia/Ho_Chi_Minh')
 
 
@@ -73,7 +73,7 @@ def prepare(j, command, request):
     with connect('oltp', 'writer') as c:
         patient = c.execute('SELECT patient_id FROM patients WHERE patient_code=%s AND is_active', (request['patient_code'],)).fetchone()
         if not patient:
-            raise BookingError('Không tìm thấy bệnh nhân đang hoạt động. Dùng mã bệnh nhân mẫu có sẵn.')
+            raise BookingError('Không tìm thấy bệnh nhân đang hoạt động.')
         doctor = c.execute('SELECT d.doctor_id FROM doctors d JOIN departments p USING(department_id) WHERE d.doctor_id=%s AND d.department_id=%s AND d.is_active AND p.is_active',
                            (request['doctor_id'], request['department_id'])).fetchone()
         if not doctor:
@@ -150,9 +150,8 @@ def catalogs():
             for identifier, name in catalog
         ]
         doctors = [{'id': r[0], 'code': r[1], 'department_id': r[2], 'name': doctor_name(r[0])} for r in c.execute('SELECT doctor_id,doctor_code,department_id FROM doctors WHERE is_active ORDER BY doctor_id')]
-        example = c.execute('SELECT patient_code FROM patients WHERE is_active ORDER BY patient_id LIMIT 1').fetchone()[0]
         now = c.execute('SELECT clock_timestamp()').fetchone()[0]
-    return {'departments': departments, 'doctors': doctors, 'example_patient_code': example,
+    return {'departments': departments, 'doctors': doctors,
             'default_slot_local': (now.astimezone(ZONE) + timedelta(days=1)).replace(second=0, microsecond=0).strftime('%Y-%m-%dT%H:%M'),
             'timezone': 'Asia/Ho_Chi_Minh', 'server_now': stamp(now), 'purposes': PURPOSES}
 
@@ -183,12 +182,12 @@ def publish_pending(stop):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = 'HospitalBookingDemo/1.0'
+    server_version = 'HospitalBooking/1.1'
 
     def log_message(self, *args):
         pass  # Request bodies, patient codes and capability IDs stay out of logs.
 
-    def send(self, code, data, content_type='application/json; charset=utf-8'):
+    def send(self, code, data, content_type='application/json; charset=utf-8', session_cookie=None):
         content = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False).encode()
         self.send_response(code)
         self.send_header('Content-Type', content_type)
@@ -197,6 +196,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')
         self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        if session_cookie is not None:
+            lifetime = auth.SESSION_SECONDS if session_cookie else 0
+            self.send_header('Set-Cookie', f'{SESSION_COOKIE}={session_cookie}; Max-Age={lifetime}; Path=/; HttpOnly; SameSite=Strict')
         self.end_headers()
         self.wfile.write(content)
 
@@ -206,22 +208,71 @@ class Handler(BaseHTTPRequestHandler):
         return host in {f'localhost:{os.environ.get("BOOKING_HOST_PORT", "18081")}',
                         f'127.0.0.1:{os.environ.get("BOOKING_HOST_PORT", "18081")}', 'localhost:8080', '127.0.0.1:8080'}
 
+    def token(self):
+        try:
+            cookies = SimpleCookie(self.headers.get('Cookie', ''))
+            return cookies[SESSION_COOKIE].value if SESSION_COOKIE in cookies else None
+        except CookieError:
+            return None
+
+    def require_role(self, role, all_departments=False):
+        actor = auth.session(self.token())
+        if not actor:
+            raise BookingError('Vui lòng đăng nhập.', 401)
+        if actor['role'] != role or (all_departments and actor['department_id'] is not None):
+            raise BookingError('Tài khoản không có quyền thực hiện thao tác này.', 403)
+        return actor
+
+    def user_view(self, actor):
+        if not actor:
+            return None
+        return {**actor, 'patient_code': reception.patient_code(actor) if actor['role'] == 'PATIENT' else None}
+
     def do_GET(self):
         if not self.allowed_host():
             return self.send(403, {'error': 'Host không được phép.'})
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
         try:
             if path == '/':
                 return self.send(200, PAGE.read_bytes(), 'text/html; charset=utf-8')
+            if path == '/patient.js':
+                return self.send(200, PAGE.with_name('patient.js').read_bytes(), 'text/javascript; charset=utf-8')
+            if path == '/staff':
+                return self.send(200, STAFF_PAGE.read_bytes(), 'text/html; charset=utf-8')
             if path == '/health':
-                return self.send(200, {'status': 'running', 'mode': 'local_synthetic_demo'})
+                return self.send(200, {'status': 'running'})
             if path == '/api/catalogs':
                 return self.send(200, catalogs())
+            if path == '/api/arrivals':
+                from booking.arrivals import historical_hours
+                query = parse_qs(parsed.query)
+                try:
+                    department = int(query.get('department_id', [''])[0])
+                except ValueError:
+                    raise BookingError('Khoa không hợp lệ.') from None
+                return self.send(200, historical_hours(department, query.get('day', [''])[0]))
+            if path == '/api/auth/session':
+                return self.send(200, {'user': self.user_view(auth.session(self.token()))})
+            if path == '/api/registrations':
+                actor = self.require_role('PATIENT')
+                return self.send(200, {'registrations': reception.registration_list(actor)})
             if path.startswith('/api/registrations/'):
-                from booking.reception import status as registration_status
-                return self.send(200, registration_status(path.rsplit('/', 1)[-1]))
+                actor = self.require_role('PATIENT')
+                return self.send(200, reception.status(path.removeprefix('/api/registrations/'), actor))
+            if path == '/api/staff/reception':
+                actor = self.require_role('RECEPTION')
+                command = parse_qs(parsed.query).get('request_id', [None])[0]
+                return self.send(200, {'registrations': reception.registration_list(actor, command)})
+            if path == '/api/staff/queue':
+                from booking.care import queue
+                actor = auth.session(self.token())
+                if actor is None:
+                    raise BookingError('Vui lòng đăng nhập.', 401)
+                return self.send(200, queue(actor))
             if path.startswith('/api/bookings/'):
-                return self.send(200, status(path.rsplit('/', 1)[-1]))
+                self.require_role('RECEPTION', all_departments=True)
+                return self.send(200, status(path.removeprefix('/api/bookings/')))
             return self.send(404, {'error': 'Không tìm thấy.'})
         except BookingError as exc:
             self.send(exc.status, {'error': str(exc)})
@@ -232,9 +283,6 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get('Origin')
         if not self.allowed_host() or (origin is not None and origin != 'http://' + self.headers.get('Host', '')):
             return self.send(403, {'error': 'Chỉ nhận yêu cầu từ form local.'})
-        is_checkin = self.path.startswith('/api/registrations/') and self.path.endswith('/check-in')
-        if self.path not in ('/api/bookings', '/api/registrations') and not is_checkin:
-            return self.send(404, {'error': 'Không tìm thấy.'})
         if self.headers.get('Content-Type', '').split(';')[0].strip() != 'application/json':
             return self.send(415, {'error': 'Yêu cầu phải là JSON.'})
         try:
@@ -245,17 +293,52 @@ class Handler(BaseHTTPRequestHandler):
         except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
             return self.send(400, {'error': 'JSON không hợp lệ.'})
         try:
-            if self.path == '/api/registrations':
-                from booking.reception import submit as register
-                return self.send(201, register(data))
-            if is_checkin:
-                from booking.reception import checkin
-                return self.send(200, checkin(self.path.split('/')[-2]))
-            return self.send(201, submit(data))
+            return self.post(data)
         except BookingError as exc:
             self.send(exc.status, {'error': str(exc)})
         except Exception as exc:
             self.send(503, {'error': 'Chưa xác nhận được. Thử lại cùng mã yêu cầu để tránh tạo trùng.', 'error_type': type(exc).__name__})
+
+    def post(self, data):
+        path = urlparse(self.path).path
+        if path in ('/api/auth/login', '/api/auth/register'):
+            authenticate = auth.login if path.endswith('/login') else auth.sign_up
+            actor, token = authenticate(data)
+            auth.logout(self.token())
+            return self.send(200 if path.endswith('/login') else 201,
+                             {'user': self.user_view(actor)}, session_cookie=token)
+        if path == '/api/auth/logout':
+            auth.logout(self.token())
+            return self.send(200, {'user': None}, session_cookie='')
+        if path == '/api/registrations':
+            return self.send(201, reception.submit(data, self.require_role('PATIENT')))
+        if path == '/api/bookings':
+            self.require_role('RECEPTION', all_departments=True)
+            return self.send(201, submit(data))
+        if path == '/api/staff/patients/link':
+            self.require_role('RECEPTION', all_departments=True)
+            return self.send(200, reception.link_patient(data))
+        parts = path.split('/')
+        if len(parts) == 5 and parts[1:3] == ['api', 'registrations'] and parts[4] == 'check-in':
+            actor = self.require_role('RECEPTION')
+            return self.send(200, reception.checkin(parts[3], actor))
+        if len(parts) == 6 and parts[1:3] == ['api', 'staff']:
+            return self.staff_action(parts[3], parts[4], parts[5], data)
+        return self.send(404, {'error': 'Không tìm thấy.'})
+
+    def staff_action(self, resource, identifier, action, data):
+        from booking.care import create_order, update_order, update_visit
+        if not identifier.isascii() or not identifier.isdecimal() or len(identifier) > 19:
+            raise BookingError('Mã lượt khám hoặc xét nghiệm không hợp lệ.')
+        identifier = int(identifier)
+        if resource == 'visits':
+            actor = self.require_role('DOCTOR')
+            if action == 'orders':
+                return self.send(201, create_order(actor, identifier, data))
+            return self.send(200, update_visit(actor, identifier, action))
+        if resource == 'orders':
+            return self.send(200, update_order(self.require_role('LAB'), identifier, action))
+        return self.send(404, {'error': 'Không tìm thấy.'})
 
 
 def main():
@@ -263,7 +346,7 @@ def main():
     worker = threading.Thread(target=publish_pending, args=(stop,), daemon=True)
     worker.start()
     server = ThreadingHTTPServer(('0.0.0.0', 8080), Handler)
-    print('Booking demo ready on container port 8080; host bind is loopback only.', flush=True)
+    print('Booking and outpatient workflow ready on container port 8080.', flush=True)
     try:
         server.serve_forever()
     finally:

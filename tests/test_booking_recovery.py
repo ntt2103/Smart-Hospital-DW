@@ -109,7 +109,7 @@ class BookingTraceTests(unittest.TestCase):
 
 class BookingHttpFailureTests(unittest.TestCase):
     def test_registration_validation_returns_422(self):
-        handler = self.handler(b'{}')
+        handler = self.handler(b'{}', role='PATIENT')
         handler.path = '/api/registrations'
         from booking.errors import BookingError as SharedError
         with patch('booking.reception.submit', side_effect=SharedError('Phải đặt trước giờ hẹn ít nhất 30 phút.')):
@@ -117,13 +117,14 @@ class BookingHttpFailureTests(unittest.TestCase):
         self.assertEqual(handler.send.call_args.args[0], 422)
         self.assertIn('30 phút', handler.send.call_args.args[1]['error'])
 
-    def handler(self, body):
+    def handler(self, body, role='RECEPTION'):
         handler = object.__new__(Handler)
         handler.path = '/api/bookings'
         handler.headers = {'Host': f"localhost:{os.environ.get('BOOKING_HOST_PORT','18081')}", 'Content-Type': 'application/json',
                            'Content-Length': str(len(body))}
         handler.rfile = io.BytesIO(body)
         handler.send = Mock()
+        handler.require_role = Mock(return_value={'user_id': 1, 'role': role, 'department_id': None})
         return handler
 
     def test_source_recovery_conflict_is_ambiguous_service_failure(self):
